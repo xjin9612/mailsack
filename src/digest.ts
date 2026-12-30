@@ -1,4 +1,13 @@
-import type { Activity, ActivityType, Item, Kind, OpenItem } from './github';
+import type {
+  Activity,
+  ActivityType,
+  Health,
+  Item,
+  Kind,
+  OpenItem,
+  RepoAlerts,
+  RepoRef,
+} from './github';
 
 /** 含 start，不含 end。 */
 export interface Window {
@@ -39,6 +48,10 @@ export interface Pending {
   /** 真人開的，由新到舊。 */
   items: OpenItem[];
   bots: PendingBot[];
+  /** 還沒處理的安全警示，嚴重的在前。 */
+  alerts: RepoAlerts[];
+  /** CI 失敗的 repo。 */
+  failing: RepoRef[];
 }
 
 const REMARKS: ReadonlySet<ActivityType> = new Set([
@@ -94,7 +107,10 @@ export function buildDigest(
   return digests;
 }
 
-export function buildPending(open: OpenItem[]): Pending {
+export function buildPending(
+  open: OpenItem[],
+  { alerts = [], failing }: Pick<Health, 'alerts' | 'failing'>,
+): Pending {
   const bots = new Map<string, PendingBot>();
   for (const { repo, repoUrl, author, kind } of open.filter(({ author }) => author.isBot)) {
     const key = `${repo} ${author.login} ${kind}`;
@@ -105,6 +121,8 @@ export function buildPending(open: OpenItem[]): Pending {
   return {
     items: open.filter(({ author }) => !author.isBot).sort((a, b) => b.createdAt - a.createdAt),
     bots: [...bots.values()].sort((a, b) => a.repo.localeCompare(b.repo)),
+    alerts,
+    failing,
   };
 }
 

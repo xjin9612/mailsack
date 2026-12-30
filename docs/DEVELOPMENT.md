@@ -71,7 +71,7 @@ flowchart LR
 
 1. 從 KV 的 `last-end` 讀取起點；沒有紀錄時取結束時間的 24 小時前，並先寫入 KV。
 2. 結束時間取現在減 5 分鐘，留時間給 GitHub 更新搜尋索引。時間範圍含起點、不含結束時間。
-3. 分別查詢起點之後更新過的 issue、PR，以及別人開的、目前還沒關閉的 PR；當天（依 `TIME_ZONE` 與執行的時間判斷）第一次彙整時也查還沒關閉的 issue。久未更新的項目不在前一個查詢的結果裡，所以另外查。
+3. 分別查詢起點之後更新過的 issue、PR，以及別人開的、目前還沒關閉的 PR；當天（依 `TIME_ZONE` 與執行的時間判斷）第一次彙整時也查還沒關閉的 issue，以及各 repo 的 Dependabot 警示與 CI 狀態。久未更新的項目不在前一個查詢的結果裡，所以另外查。
 4. 篩選事件、產生訊息並發送。
 5. 把結束時間寫入 KV。
 
@@ -83,6 +83,7 @@ flowchart LR
 - 免費方案的 Worker [每次執行最多 50 個請求](https://developers.cloudflare.com/workers/platform/limits/)。外人開的 issue 與留言會增加請求，而超過上限時失敗通知也發不出去，所以每一段都有上限：
   - 每種搜尋最多 5 頁（約 500 筆），只查得到建立時間最晚的。
   - 事件超過一頁（50 個）的項目，合計最多再查 8 次。
+  - 安全警示與 CI 狀態合併成 1 次查詢，最多 100 個 repo，取最近更新的。每個 repo 讀取前 20 個警示的內容，其餘只算數量。剩下的請求數扣掉訊息的 12 則後，才是它能用的次數，不夠時略過並註明。
   - 訊息最多 12 則。超過時減少每個 repo 與「未處理」列出的項目，其餘只寫數量；repo 裡保留編號較小的。只寫數量仍超過時截斷並註明。
   - 含重試的總數由 `limitRequests` 限制，保留失敗通知的份。
 - 超過前三項上限時，訊息註明不完整或省略的數量，起點照常前進，其餘的不補發。不當成失敗：下一次的範圍更大，會一直失敗。
@@ -106,6 +107,11 @@ flowchart LR
   - bot 開的依 repo、帳號與種類併成一行，排在後面，全部列出。
   - 自己開的不列，別人在上面留言也一樣。封存的 repo 要解除封存才能關閉項目，也不列。
   - 早上那次失敗時，由當天的下一次列出。
+- 安全警示與 CI 失敗和「未處理」一起列出，處理完才消失。各列最多 20 個 repo，每個 repo 最多寫 3 個套件。
+  - CI 失敗看預設分支最新 commit 的 `statusCheckRollup`，只列 `FAILURE` 與 `ERROR`。最新的 commit 沒有觸發檢查時（例如 workflow 用 `GITHUB_TOKEN` push 的），看不到先前的失敗。
+  - 取不到時不當成失敗：註明後照常發送其他內容，log 寫出原因。權限不足時，GitHub 可能讓整個查詢失敗，或只有部分欄位是 null 並附上錯誤，兩種都處理。
+  - fine-grained token 讀不到私有 repo 的 CI 狀態（實測），[也沒有對應的權限可選](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)。每天提醒也無法處理，所以只寫進 log，不在訊息裡註明。
+  - 不查 code scanning、secret scanning 與私下回報的漏洞：GraphQL 沒有這些欄位，逐一 repo 查詢會超過請求數上限。
 
 ## 語言與時區
 
@@ -140,7 +146,7 @@ flowchart LR
 ### 規則
 
 - 不加 `fetch` handler、`routes`，也不開啟 `workers_dev` 與 `preview_urls`：Worker 沒有對外網址。
-- log 與失敗通知只寫步驟與狀態碼，不寫 token、標題與 repo 名稱。對外丟出的錯誤一律用 `StepError`；未預期的錯誤只留類型名稱。
+- log 與失敗通知只寫步驟與狀態碼，不寫 token、標題、套件與 repo 名稱。對外丟出的錯誤一律用 `StepError`；未預期的錯誤只留類型名稱。
 - 不開啟 `observability.traces`：trace 會[記錄完整網址](https://developers.cloudflare.com/workers/observability/traces/spans-and-attributes/)，Telegram 的網址含 bot token。
 - 外部文字都經過 `messages.ts` 的 `escapeHtml`。
 - 測試與文件只用虛構的 repo 與帳號。

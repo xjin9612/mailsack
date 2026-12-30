@@ -12,6 +12,7 @@ import {
   comment,
   type GitHubRequest,
   harness,
+  healthPage,
   item,
   NOW,
   START,
@@ -354,13 +355,25 @@ describe('外人大量開 issue 或留言', () => {
 
   it('截斷後連同註明不超過則數上限，與每行的長度無關', () => {
     const view = { texts: TEXTS['zh-TW'], clock: new Clock('Asia/Taipei') };
-    const notes = { interrupted: true, missed: true, truncated: true, tokenDaysLeft: 7 };
+    const notes = {
+      interrupted: true,
+      missed: true,
+      truncated: true,
+      unavailable: 'health' as const,
+      tokenDaysLeft: 7,
+    };
     for (let length = 1; length <= 100; length++) {
       const digests = Array.from({ length: 500 }, (_, i) => {
         const repo = `octo-owner/${String(i).padEnd(length, 'x')}`;
         return { repo, url: `https://github.com/${repo}`, lines: [], bots: [] };
       });
-      const text = renderDigest(view, digests, { items: [], bots: [] }, NOW, notes);
+      const text = renderDigest(
+        view,
+        digests,
+        { items: [], bots: [], alerts: [], failing: [] },
+        NOW,
+        notes,
+      );
       expect(splitMessage(text).length).toBeLessThanOrEqual(MAX_MESSAGES);
     }
   });
@@ -380,7 +393,10 @@ describe('外人大量開 issue 或留言', () => {
     expect(w.kv.get(STATE_KEY)).toBe(END);
   });
 
-  it('每種查詢都到上限時，請求數仍在免費方案的上限內', async () => {
+  it.each([
+    ['正常', 200],
+    ['一直失敗', 502],
+  ])('每種查詢都到上限、repo 狀態%s時，請求數仍在免費方案的上限內', async (_name, status) => {
     // 每筆早一秒建立；整頁都在同一秒時不會查下一頁。
     const endless = (kind: 'Issue' | 'PullRequest', offset: number) =>
       Array.from({ length: 100 }, (_, i) =>
@@ -392,6 +408,9 @@ describe('外人大量開 issue 或留言', () => {
       );
     let offset = 1;
     const github = ({ query, variables: { q } }: GitHubRequest) => {
+      if (query.includes('query Health')) {
+        return Response.json({ data: healthPage([]) }, { status });
+      }
       if (query.includes('query Timeline')) {
         return Response.json({
           data: { node: { timelineItems: timeline([comment(T, user('a'))], 'more') } },
@@ -408,7 +427,7 @@ describe('外人大量開 issue 或留言', () => {
     const sent = (name: string) =>
       h.requests.filter(({ body }) => body.query.includes(`query ${name}`)).length;
     // 更新過的與還沒關閉的，issue 與 PR 各 5 頁。
-    expect([sent('Updated'), sent('Open'), sent('Timeline')]).toEqual([10, 10, 8]);
+    expect(['Updated', 'Open', 'Timeline', 'Health'].map(sent)).toEqual([10, 10, 8, 1]);
     expect(count.requests).toBeLessThanOrEqual(LIMIT);
     expect(h.messages.at(-1)?.text).toContain('這次的內容不完整');
     expect(w.kv.get(STATE_KEY)).toBe(END);

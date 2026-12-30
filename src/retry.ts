@@ -7,15 +7,23 @@ export const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 30_000;
 const MAX_RETRY_AFTER_SECONDS = 60;
 
-/** 超過 max 個請求時丟出 StepError，不再送出。 */
-export function limitRequests(fetch: Fetch, max: number): Fetch {
+export interface Budget {
+  /** 額度用完時丟出 StepError，不再送出。 */
+  fetch: Fetch;
+  left(): number;
+}
+
+export function limitRequests(fetch: Fetch, max: number): Budget {
   let left = max;
-  return async (url, init) => {
-    if (left <= 0) {
-      throw new StepError('request', 'tooManyRequests');
-    }
-    left--;
-    return fetch(url, init);
+  return {
+    fetch: async (url, init) => {
+      if (left <= 0) {
+        throw new StepError('request', 'tooManyRequests');
+      }
+      left--;
+      return fetch(url, init);
+    },
+    left: () => left,
   };
 }
 
@@ -30,9 +38,10 @@ export async function fetchWithRetry(
   url: string,
   init: RequestInit,
   retryAfter: (response: Response) => Promise<number | undefined>,
+  maxAttempts = MAX_ATTEMPTS,
 ): Promise<Response | undefined> {
   for (let attempt = 1; ; attempt++) {
-    const last = attempt === MAX_ATTEMPTS;
+    const last = attempt >= maxAttempts;
     let response: Response | undefined;
     try {
       response = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });

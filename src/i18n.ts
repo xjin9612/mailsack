@@ -1,4 +1,4 @@
-import type { ActivityType, Kind } from './github';
+import type { ActivityType, Kind, Severity } from './github';
 
 export type Step =
   'settings' | 'readState' | 'writeState' | 'github' | 'telegram' | 'request' | 'unexpected';
@@ -36,6 +36,18 @@ export interface Texts {
   pendingItem(repo: string, kind: Kind, login: string, days: number): string;
   pendingBot(login: string, kind: Kind, count: number): string;
   hiddenPending(count: number): string;
+  alertsTitle(total: number): string;
+  /** unlisted 是沒有讀取內容的警示數；packages 可能只是 packageCount 個套件裡的前幾個。 */
+  alerts(
+    severities: [Severity, number][],
+    unlisted: number,
+    packages: string[],
+    packageCount: number,
+  ): string;
+  failingTitle(total: number): string;
+  hiddenRepos(count: number): string;
+  /** all 是連同 CI 狀態都取不到。 */
+  unavailable(all: boolean): string;
   tooLong: string;
   interrupted: string;
   incomplete(missed: boolean): string;
@@ -74,6 +86,13 @@ const ZH_REASONS: Record<Reason, string> = {
   tooManyRequests: '超過每次執行的上限',
 };
 
+const ZH_SEVERITIES: Record<Severity, string> = {
+  critical: '嚴重',
+  high: '高',
+  moderate: '中',
+  low: '低',
+};
+
 const ZH_TW: Texts = {
   title: 'Issue 與 PR 彙整',
   nothingNew: '沒有新動態',
@@ -101,6 +120,18 @@ const ZH_TW: Texts = {
     `${repo} ${KINDS[kind]}，${login}，${days > 0 ? `${days} 天` : '不到 1 天'}`,
   pendingBot: (login, kind, count) => `${login} ${count} 個 ${KINDS[kind]}`,
   hiddenPending: (count) => `…另外 ${count} 個較早的沒有列出`,
+  alertsTitle: (total) => `安全警示（${total}）`,
+  alerts: (severities, unlisted, packages, packageCount) => {
+    const counts = severities.map(([severity, count]) => `${ZH_SEVERITIES[severity]} ${count} 個`);
+    const parts = unlisted > 0 ? [...counts, `其他 ${unlisted} 個`] : counts;
+    const more = packageCount > packages.length ? ` 等 ${packageCount} 個套件` : '';
+    const names = packages.length > 0 ? `（${packages.join('、')}${more}）` : '';
+    return `${parts.join('、')}${names}`;
+  },
+  failingTitle: (total) => `CI 失敗（${total}）`,
+  hiddenRepos: (count) => `…另外 ${count} 個 repo 沒有列出`,
+  unavailable: (all) =>
+    `這次取不到安全警示${all ? '與 CI 狀態' : ''}。每次都出現時，確認 GitHub token 有 Dependabot alerts 的讀取權限`,
   tooLong: '內容太長，其餘沒有列出，不會補發',
   interrupted: '先前的執行沒有完成，這次從同一個起點補發，並縮小查詢範圍',
   incomplete: (missed) =>
@@ -167,6 +198,20 @@ const EN: Texts = {
     `${repo} ${KINDS[kind]}, ${login}, ${days > 0 ? plural(days, 'day') : 'less than 1 day'}`,
   pendingBot: (login, kind, count) => `${login} ${plural(count, KINDS[kind])}`,
   hiddenPending: (count) => `…${plural(count, 'older item')} not listed`,
+  alertsTitle: (total) => `Security alerts (${total})`,
+  alerts: (severities, unlisted, packages, packageCount) => {
+    const counts = severities.map(([severity, count]) => `${count} ${severity}`);
+    const parts = unlisted > 0 ? [...counts, `${unlisted} more`] : counts;
+    const others = packageCount - packages.length;
+    const more = others > 0 ? ` and ${plural(others, 'other package')}` : '';
+    const names = packages.length > 0 ? ` (${packages.join(', ')}${more})` : '';
+    return `${parts.join(', ')}${names}`;
+  },
+  failingTitle: (total) => `Failing CI (${total})`,
+  hiddenRepos: (count) =>
+    `…${count} more ${count === 1 ? 'repository' : 'repositories'} not listed`,
+  unavailable: (all) =>
+    `Security alerts${all ? ' and CI status' : ''} are unavailable this time. If this keeps happening, check that the GitHub token can read Dependabot alerts`,
   tooLong: 'Too long. The rest is not listed and not sent later',
   interrupted:
     'An earlier run did not finish. This one covers the same period again and queries less',

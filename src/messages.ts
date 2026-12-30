@@ -1,7 +1,7 @@
 import type { Clock } from './clock';
 import type { Line, Pending, PendingBot, RepoDigest } from './digest';
 import type { StepError } from './errors';
-import type { Item, OpenItem } from './github';
+import { type Item, type OpenItem, type RepoAlerts, type RepoRef, SEVERITIES } from './github';
 import type { Texts } from './i18n';
 import { INDENT, MAX_MESSAGES, splitMessage } from './telegram';
 
@@ -12,6 +12,8 @@ export interface Notes {
   missed: boolean;
   /** 查詢結果不完整；只有還沒關閉的項目沒查完時也算。 */
   truncated: boolean;
+  /** 取不到安全警示（alerts），或連同 CI 狀態都取不到（health）；其他內容不受影響。 */
+  unavailable: 'alerts' | 'health' | undefined;
   /** GitHub token 剩下的天數；不需要提醒時是 undefined。 */
   tokenDaysLeft: number | undefined;
 }
@@ -23,6 +25,8 @@ export interface View {
 }
 
 const MAX_ACTORS = 3;
+const MAX_PACKAGES = 3;
+const MAX_REPOS = 20;
 
 /** 真人開的最多列幾個；bot 的每個 repo 併成一行，全部列出。 */
 const MAX_PENDING_ITEMS = 20;
@@ -84,6 +88,12 @@ function renderBody(
   if (pending.items.length + pending.bots.length > 0) {
     blocks.push(renderPending(texts, pending, now, Math.min(limit, MAX_PENDING_ITEMS)));
   }
+  if (pending.alerts.length > 0) {
+    blocks.push(renderAlerts(texts, pending.alerts, Math.min(limit, MAX_REPOS)));
+  }
+  if (pending.failing.length > 0) {
+    blocks.push(renderFailing(texts, pending.failing, Math.min(limit, MAX_REPOS)));
+  }
   return blocks.join('\n\n');
 }
 
@@ -94,6 +104,9 @@ function renderNotes(texts: Texts, notes: Notes): string[] {
   }
   if (notes.truncated) {
     blocks.push(warning(texts.incomplete(notes.missed)));
+  }
+  if (notes.unavailable) {
+    blocks.push(warning(texts.unavailable(notes.unavailable === 'health')));
   }
   if (notes.tokenDaysLeft !== undefined) {
     blocks.push(warning(texts.tokenExpires(notes.tokenDaysLeft)));
@@ -131,6 +144,39 @@ function renderPendingItem(texts: Texts, item: OpenItem, now: number): string {
 function renderPendingBot(texts: Texts, { repo, url, login, kind, count }: PendingBot): string {
   const detail = escapeHtml(texts.pendingBot(login, kind, count));
   return `• ${link(url, shortName(repo))}${texts.colon}${detail}`;
+}
+
+function renderAlerts(texts: Texts, alerts: RepoAlerts[], limit: number): string {
+  const total = alerts.reduce((sum, repo) => sum + repo.total, 0);
+  const hidden = alerts.length - limit;
+  return [
+    `<b>${escapeHtml(texts.alertsTitle(total))}</b>`,
+    ...alerts.slice(0, limit).map((repo) => renderRepoAlerts(texts, repo)),
+    ...(hidden > 0 ? [escapeHtml(texts.hiddenRepos(hidden))] : []),
+  ].join('\n');
+}
+
+function renderFailing(texts: Texts, failing: RepoRef[], limit: number): string {
+  const hidden = failing.length - limit;
+  return [
+    `<b>${escapeHtml(texts.failingTitle(failing.length))}</b>`,
+    ...failing
+      .slice(0, limit)
+      .map(({ repo, repoUrl }) => `• ${link(`${repoUrl}/actions`, shortName(repo))}`),
+    ...(hidden > 0 ? [escapeHtml(texts.hiddenRepos(hidden))] : []),
+  ].join('\n');
+}
+
+function renderRepoAlerts(texts: Texts, alerts: RepoAlerts): string {
+  const { repo, repoUrl, total, severities, packages } = alerts;
+  const counts = SEVERITIES.flatMap((severity) => {
+    const count = severities[severity];
+    return count ? [[severity, count] as [typeof severity, number]] : [];
+  });
+  const listed = counts.reduce((sum, [, count]) => sum + count, 0);
+  const shown = packages.slice(0, MAX_PACKAGES);
+  const detail = escapeHtml(texts.alerts(counts, total - listed, shown, packages.length));
+  return `• ${link(`${repoUrl}/security/dependabot`, shortName(repo))}${texts.colon}${detail}`;
 }
 
 /** 都是同一個帳號名下的 repo，省略帳號。 */

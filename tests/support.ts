@@ -58,6 +58,29 @@ export function searchPage(nodes: (Json | null)[], hasNextPage = false): Json {
   return { search: { pageInfo: { hasNextPage }, nodes } };
 }
 
+/** 警示寫成 [嚴重程度, 套件]，total 可以多於列出的數量；ci 是 null 時表示沒有 CI。 */
+export function repo(
+  name: string,
+  list: [string, string][] = [],
+  { total = list.length, ci = 'SUCCESS' }: { total?: number; ci?: string | null } = {},
+): Json {
+  return {
+    nameWithOwner: `octo-owner/${name}`,
+    url: `https://github.com/octo-owner/${name}`,
+    vulnerabilityAlerts: {
+      totalCount: total,
+      nodes: list.map(([severity, name]) => ({
+        securityVulnerability: { severity, package: { name } },
+      })),
+    },
+    defaultBranchRef: { target: { statusCheckRollup: ci && { state: ci } } },
+  };
+}
+
+export function healthPage(nodes: (Json | null)[], hasNextPage = false): Json {
+  return { repositoryOwner: { repositories: { pageInfo: { hasNextPage }, nodes } } };
+}
+
 export interface GitHubRequest {
   query: string;
   variables: Record<string, string> & { first: number };
@@ -70,6 +93,8 @@ export interface World {
   open: Json[];
   openIssues: Json[];
   timelines: Json[];
+  /** 各 repo 的安全警示與 CI 狀態，見 repo。 */
+  repos: Json[];
   githubHeaders: Record<string, string>;
   /** 回傳 Response 時取代 GitHub 的預設回應。 */
   github?: (request: GitHubRequest) => Response | Promise<Response>;
@@ -84,6 +109,7 @@ export function world(fields: Partial<World> = {}): World {
     open: [searchPage([])],
     openIssues: [searchPage([])],
     timelines: [],
+    repos: [],
     githubHeaders: {},
     telegram: () => Response.json({ ok: true }),
     kv: new Map([[STATE_KEY, START]]),
@@ -147,7 +173,9 @@ export function harness(w: World, env: Partial<Env> = {}) {
         ? search(nodesOf(w.updated), body.variables)
         : name === 'Open'
           ? search(nodesOf([...w.openIssues, ...w.open]), body.variables)
-          : nextTimeline();
+          : name === 'Health'
+            ? healthPage(w.repos)
+            : nextTimeline();
     return Response.json({ data }, { headers: w.githubHeaders });
   };
 

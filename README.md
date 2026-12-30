@@ -31,11 +31,19 @@ Still open (4)
 • #15 Support custom fields
 　repo-a PR, carol, 5 days
 • repo-b: dependabot 2 PRs
+
+Security alerts (3)
+• repo-a: 1 high, 2 moderate (lodash, minimatch)
+
+Failing CI (1)
+• repo-b
 ```
 
 - **All your repositories**: public and private, without a repository list to maintain.
 - **Only what others did**: your own actions, bot comments, pushes, labels and assignments are left out.
 - **Daily reminder of what is still open**: the first digest of each day lists the issues and pull requests that others opened and that are not closed yet, until you close or merge them, newest first. At most 20 opened by people are listed and the rest are counted; archived repositories are left out.
+- **Security alerts**: the first digest of each day also lists the open [Dependabot alerts](https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts) of each repository, most severe first. Code scanning alerts, secret scanning alerts and private vulnerability reports are not included.
+- **Failing CI**: the same digest lists the repositories whose checks fail on the latest commit of the default branch. Private repositories are not included, because this kind of token cannot read their checks.
 - **Bot pull requests in one line**: per repository, with the number still open.
 - **No public endpoint**: the Worker only runs on a schedule. It has no URL to call.
 - **Failed runs are caught up**: when a run fails, you get a failure message and the next run covers the same period again. There is a limit to how much one run can query and send: when more than about 500 issues or 500 pull requests change in one period, when several of them get more than 50 comments or other events, or when the digest is too long, the message says that it is incomplete or how many items were left out, and the rest is not sent later. When Cloudflare stops a run midway, no failure message is sent; the next run queries less and says so. When the Telegram settings are wrong or Telegram is down, the failure message cannot be sent either; check the Worker's logs in the Cloudflare dashboard.
@@ -46,7 +54,7 @@ Still open (4)
 - **Cost**: the free plans of Cloudflare Workers and KV are enough ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/)).
 - **Language and time zone**: messages are in English or Traditional Chinese, in the time zone you set. The defaults are Traditional Chinese and Taiwan time. Logs are in Traditional Chinese only.
 - **Send it to a private chat**: use a direct chat with the bot or a private group, because titles of issues and pull requests in private repositories appear in the messages.
-- **No news, no message**, with two exceptions: the first run of a day is sent when something is still open, and the first run of each Monday is always sent so you know the schedule still works.
+- **No news, no message**, with two exceptions: the first run of a day is sent when something is still open, a repository has a security alert or its CI is failing, and the first run of each Monday is always sent so you know the schedule still works.
 
 ## Deploy your own
 
@@ -61,7 +69,7 @@ You need Node.js 26 or later, a Cloudflare account and a Telegram bot. Turn on t
    - Adjust `crons` if you want other times. Times are in UTC whatever `TIME_ZONE` is, and the default is 00:00 and 14:00 (08:00 and 22:00 in Taiwan). Add an hour to the list for one more digest per day. Where daylight saving time applies, the local time shifts by an hour when it starts and ends.
 3. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new):
    - Repository access: **All repositories**.
-   - Permissions: **Issues** and **Pull requests**, both **Read-only**.
+   - Permissions: **Dependabot alerts**, **Issues** and **Pull requests**, all **Read-only**. Without **Dependabot alerts**, the digest is still sent and says that security alerts are unavailable.
 4. Log in and store the secrets. Each command asks for the value, so it does not end up in your shell history:
 
    ```sh

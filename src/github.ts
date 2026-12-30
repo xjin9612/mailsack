@@ -50,6 +50,34 @@ export interface OpenItem {
   createdAt: number;
 }
 
+/** 由重到輕。 */
+export const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+/** 一個 repo 還沒處理的 Dependabot 警示。 */
+export interface RepoAlerts extends RepoRef {
+  /** 可能多於 severities 的合計：只讀取前幾個警示的內容。 */
+  total: number;
+  severities: Partial<Record<Severity, number>>;
+  packages: string[];
+}
+
+export interface RepoRef {
+  repo: string;
+  repoUrl: string;
+}
+
+/** 名下 repo 的狀態，和時間範圍無關。 */
+export interface Health {
+  /** 嚴重的在前；取不到時是 undefined。 */
+  alerts: RepoAlerts[] | undefined;
+  /** 預設分支最新 commit 的檢查失敗的 repo。 */
+  failing: RepoRef[];
+  /** 讀不到 CI 狀態的 repo 數。 */
+  unreadable: number;
+  truncated: boolean;
+}
+
 export interface SearchResult<T> {
   items: T[];
   /** items 或其中的事件不完整：超過一次能查的數量，或事件讀到一半取不到。 */
@@ -110,11 +138,37 @@ interface RawOpenItem {
 
 type Variables = Record<string, string | number>;
 
+interface RawError {
+  type?: string;
+  path?: (string | number)[];
+}
+
 interface SearchPage<T> {
   search: { pageInfo: Pick<PageInfo, 'hasNextPage'>; nodes: (T | null)[] };
 }
 
 const API_URL = 'https://api.github.com/graphql';
+
+interface RawHealth {
+  repositoryOwner: {
+    repositories: {
+      pageInfo: Pick<PageInfo, 'hasNextPage'>;
+      nodes: ({
+        nameWithOwner: string;
+        url: string;
+        vulnerabilityAlerts: {
+          totalCount: number;
+          nodes: ({
+            securityVulnerability: { severity: string; package: { name: string } } | null;
+          } | null)[];
+        } | null;
+        defaultBranchRef: {
+          target: { statusCheckRollup?: { state: string } | null } | null;
+        } | null;
+      } | null)[];
+    };
+  } | null;
+}
 
 export interface QueryLimits {
   /** 每種搜尋一頁幾筆，GitHub 最多 100。 */
@@ -124,6 +178,8 @@ export interface QueryLimits {
   events: number;
   /** 事件超過 events 的項目，合計再查幾次。 */
   timelineRequests: number;
+  /** 每個 repo 讀取幾個安全警示的內容，其餘只算數量。 */
+  alerts: number;
 }
 
 /** 查詢的數量由外人決定，所以限制分頁，請求數才不會超過 Worker 的上限。 */
@@ -132,6 +188,7 @@ export const FULL_LIMITS: QueryLimits = {
   searchPages: 5,
   events: 50,
   timelineRequests: 8,
+  alerts: 20,
 };
 
 /** 先前的執行中途被終止時使用，處理資料的 CPU 時間才不會再超過 Worker 的上限。 */
@@ -140,6 +197,7 @@ export const REDUCED_LIMITS: QueryLimits = {
   searchPages: 1,
   events: 5,
   timelineRequests: 0,
+  alerts: 5,
 };
 
 // GraphQL 拒絕不屬於該型別的 fragment，所以 issue 與 PR 分開寫。
@@ -214,6 +272,24 @@ query Open($q: String!, $first: Int!) {
   }
 }`;
 
+// 只查一頁，請求數才不會超過 Worker 的上限。
+const HEALTH_QUERY = `
+query Health($login: String!, $alerts: Int!) {
+  repositoryOwner(login: $login) {
+    repositories(first: 100, ownerAffiliations: OWNER, isArchived: false, orderBy: { field: PUSHED_AT, direction: DESC }) {
+      pageInfo { hasNextPage }
+      nodes {
+        nameWithOwner url
+        vulnerabilityAlerts(first: $alerts, states: OPEN) {
+          totalCount
+          nodes { securityVulnerability { severity package { name } } }
+        }
+        defaultBranchRef { target { ... on Commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}`;
+
 export class GitHubClient {
   /** token 的到期時間；token 沒有期限或還沒發出請求時是 undefined。 */
   tokenExpiresAt: number | undefined;
@@ -276,6 +352,44 @@ export class GitHubClient {
   }
 
   /**
+   * login 名下的 repo 的安全警示與 CI 狀態。封存的 repo 不列。
+   * 超過 100 個 repo 時只查最近更新的，truncated 是 true。
+   */
+  async health(login: string, maxAttempts: number): Promise<Health> {
+    const { data, errors } = await this.request<RawHealth>(
+      HEALTH_QUERY,
+      { login, alerts: this.limits.alerts },
+      maxAttempts,
+    );
+    const repositories = data?.repositoryOwner?.repositories;
+    if (!repositories) {
+      throw graphqlError(errors) ?? new StepError('github', 'noData');
+    }
+    const nodes = repositories.nodes.filter((node) => node !== null);
+    // token 的權限不足時，GitHub 可能只有部分欄位是 null，其餘照常使用。
+    const readable = nodes.every(({ vulnerabilityAlerts }) => vulnerabilityAlerts);
+    // 沒有 CI 的 repo 也是 null，只有附上錯誤的才是讀不到。
+    const unreadable = errors.filter(({ path }) => path?.includes('defaultBranchRef')).length;
+    return {
+      alerts: readable
+        ? nodes
+            .map(parseAlerts)
+            .filter(({ total }) => total > 0)
+            .sort(compareAlerts)
+        : undefined,
+      failing: nodes
+        .filter(({ defaultBranchRef }) => FAILED.has(rollup(defaultBranchRef)?.state ?? ''))
+        .map(({ nameWithOwner, url }) => ({ repo: nameWithOwner, repoUrl: url }))
+        .sort((a, b) => a.repo.localeCompare(b.repo)),
+      unreadable,
+      truncated:
+        repositories.pageInfo.hasNextPage ||
+        nodes.length < repositories.nodes.length ||
+        (readable && errors.length > unreadable),
+    };
+  }
+
+  /**
    * 由新到舊讀取。GitHub 的搜尋游標是位移，分頁期間有項目離開結果時會跳過後面的項目，
    * 所以每一頁改從前一頁最後一筆的建立時間查起。
    */
@@ -333,7 +447,24 @@ export class GitHubClient {
     return { events: events.filter((event) => event !== null), complete: after === null };
   }
 
+  /** 部分 repo 查詢失敗時 GitHub 仍回應 200 並附上其餘資料；當成失敗，才不會漏掉那些 repo。 */
   private async query<T>(query: string, variables: Variables): Promise<T> {
+    const { data, errors } = await this.request<T>(query, variables);
+    const error = graphqlError(errors);
+    if (error) {
+      throw error;
+    }
+    if (!data) {
+      throw new StepError('github', 'noData');
+    }
+    return data;
+  }
+
+  private async request<T>(
+    query: string,
+    variables: Variables,
+    maxAttempts?: number,
+  ): Promise<{ data: T | undefined; errors: RawError[] }> {
     const response = await fetchWithRetry(
       this.fetch,
       this.sleep,
@@ -348,6 +479,7 @@ export class GitHubClient {
         body: JSON.stringify({ query, variables }),
       },
       async (r) => parseSeconds(r.headers.get('retry-after')),
+      maxAttempts,
     );
     if (!response) {
       throw new StepError('github', 'connection');
@@ -358,24 +490,23 @@ export class GitHubClient {
     if (!response.ok) {
       throw new StepError('github', 'verbatim', `HTTP ${response.status}`);
     }
-    let body: { data?: T | null; errors?: { type?: string }[] };
+    let body: { data?: T | null; errors?: RawError[] };
     try {
       body = await response.json();
     } catch {
       throw new StepError('github', 'notJson');
     }
-    // 部分 repo 查詢失敗時 GitHub 仍回應 200 並附上其餘資料；當成失敗，才不會漏掉那些 repo。
-    if (body.errors?.length) {
-      const type = body.errors[0]?.type;
-      throw type
-        ? new StepError('github', 'verbatim', `GraphQL ${type}`)
-        : new StepError('github', 'graphqlError');
-    }
-    if (!body.data) {
-      throw new StepError('github', 'noData');
-    }
-    return body.data;
+    return { data: body.data ?? undefined, errors: body.errors ?? [] };
   }
+}
+
+function graphqlError([error]: RawError[]): StepError | undefined {
+  if (!error) {
+    return undefined;
+  }
+  return error.type
+    ? new StepError('github', 'verbatim', `GraphQL ${error.type}`)
+    : new StepError('github', 'graphqlError');
 }
 
 function nextCursor(page: PageInfo): string | null {
@@ -435,6 +566,46 @@ function parseEvent(
     return undefined;
   }
   return { type, at, actor: parseActor(raw.actor ?? raw.author) };
+}
+
+type RawRepoHealth = NonNullable<
+  NonNullable<RawHealth['repositoryOwner']>['repositories']['nodes'][number]
+>;
+
+const FAILED: ReadonlySet<string> = new Set(['FAILURE', 'ERROR']);
+
+function rollup(branch: RawRepoHealth['defaultBranchRef']) {
+  return branch?.target?.statusCheckRollup;
+}
+
+function parseAlerts({ nameWithOwner, url, vulnerabilityAlerts }: RawRepoHealth): RepoAlerts {
+  const severities: RepoAlerts['severities'] = {};
+  const packages = new Set<string>();
+  for (const alert of vulnerabilityAlerts?.nodes ?? []) {
+    const raw = alert?.securityVulnerability;
+    const severity = SEVERITIES.find((name) => name === raw?.severity.toLowerCase());
+    if (raw && severity) {
+      severities[severity] = (severities[severity] ?? 0) + 1;
+      packages.add(raw.package.name);
+    }
+  }
+  return {
+    repo: nameWithOwner,
+    repoUrl: url,
+    total: vulnerabilityAlerts?.totalCount ?? 0,
+    severities,
+    packages: [...packages],
+  };
+}
+
+function compareAlerts(a: RepoAlerts, b: RepoAlerts): number {
+  for (const severity of SEVERITIES) {
+    const difference = (b.severities[severity] ?? 0) - (a.severities[severity] ?? 0);
+    if (difference !== 0) {
+      return difference;
+    }
+  }
+  return a.repo.localeCompare(b.repo);
 }
 
 function parseItem(raw: RawItem, events: RawEvent[]): Item {
