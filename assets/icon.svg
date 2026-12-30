@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>mailsack</title>
+  <defs>
+    <clipPath id="top"><path d="M140 158C116 128 92 104 66 82C50 66 60 36 88 32C124 28 146 44 174 44C202 44 226 26 256 26C286 26 310 44 338 44C366 44 388 28 424 32C452 36 462 66 446 82C420 104 396 128 372 158Z"/></clipPath>
+    <clipPath id="body"><path d="M136 176C74 204 28 262 28 334V384C28 452 68 488 136 488H376C444 488 484 452 484 384V334C484 262 438 204 376 176Z"/></clipPath>
+  </defs>
+  <path d="M140 158C116 128 92 104 66 82C50 66 60 36 88 32C124 28 146 44 174 44C202 44 226 26 256 26C286 26 310 44 338 44C366 44 388 28 424 32C452 36 462 66 446 82C420 104 396 128 372 158Z" fill="#ffa63d"/>
+  <path clip-path="url(#top)" d="M172 40C190 80 194 120 188 160H232C236 120 226 70 214 30ZM340 36C322 80 318 120 324 160H470V10H350Z" fill="#e0731a"/>
+  <path d="M136 176C74 204 28 262 28 334V384C28 452 68 488 136 488H376C444 488 484 452 484 384V334C484 262 438 204 376 176Z" fill="#f78c22"/>
+  <path clip-path="url(#body)" d="M400 170C470 290 460 410 330 496H500V170Z" fill="#dd6f17"/>
+  <path d="M92 290L256 402L420 290" fill="none" stroke="#fff3dc" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="104" y="138" width="304" height="58" rx="29" fill="#5a1022"/>
+</svg>
