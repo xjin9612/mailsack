@@ -1,5 +1,6 @@
 // 用 gh 的登入身分查詢真實的 GitHub，把彙整印在終端機，不發到 Telegram，也不讀寫 KV。
 // 用法：npm run preview -- <GitHub 帳號> [起點，ISO 8601，預設 24 小時前]
+// 語言與時區用環境變數 LOCALE、TIME_ZONE 指定，不讀 wrangler.jsonc。
 import { execFileSync } from 'node:child_process';
 import worker from '../dist/index.js';
 
@@ -33,4 +34,6 @@ await worker.scheduled(undefined, {
     delete: async () => {},
   },
   GITHUB_LOGIN: login,
+  LOCALE: process.env.LOCALE,
+  TIME_ZONE: process.env.TIME_ZONE,
 });

@@ -1,5 +1,8 @@
+import type { Clock } from './clock';
 import type { Line, Pending, PendingBot, RepoDigest } from './digest';
-import type { ActivityType, Item, Kind, OpenItem } from './github';
+import type { StepError } from './errors';
+import type { Item, OpenItem } from './github';
+import type { Texts } from './i18n';
 import { INDENT, MAX_MESSAGES, splitMessage } from './telegram';
 
 export interface Notes {
@@ -13,20 +16,11 @@ export interface Notes {
   tokenDaysLeft: number | undefined;
 }
 
-const LABELS: Record<ActivityType, string> = {
-  opened: '開啟',
-  reopened: '重開',
-  ready: '轉為 ready',
-  merged: '合併',
-  closed: '關閉',
-  comment: '新留言',
-  approved: 'review 核准',
-  changesRequested: 'review 要求修改',
-  reviewed: 'review 留言',
-  dismissed: 'review 已撤銷',
-};
-
-const KINDS: Record<Kind, string> = { issue: 'issue', pr: 'PR' };
+/** 訊息的語言與時區。 */
+export interface View {
+  texts: Texts;
+  clock: Clock;
+}
 
 const MAX_ACTORS = 3;
 
@@ -35,29 +29,21 @@ const MAX_PENDING_ITEMS = 20;
 
 const DAY = 24 * 60 * 60_000;
 
-const TIME = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'Asia/Taipei',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
 /**
- * Telegram HTML。沒有動態時內文是「沒有新動態」。pending 沒有項目時不列未處理的段落。
+ * Telegram HTML。沒有動態時內文是 texts.nothingNew。pending 沒有項目時不列未處理的段落。
  * 超過 MAX_MESSAGES 則時，減少每個 repo 與未處理的段落列出的項目，其餘只寫數量；
  * 只寫數量仍超過時截斷，notes 一定保留。
  */
 export function renderDigest(
+  view: View,
   digests: RepoDigest[],
   pending: Pending,
   now: number,
   notes: Notes,
 ): string {
   let limit = Math.max(MAX_PENDING_ITEMS, ...digests.map(({ lines }) => lines.length));
-  const notices = renderNotes(notes);
-  const compose = () => [renderBody(digests, pending, now, limit), ...notices].join('\n\n');
+  const notices = renderNotes(view.texts, notes);
+  const compose = () => [renderBody(view, digests, pending, now, limit), ...notices].join('\n\n');
   let text = compose();
   while (limit > 0 && splitMessage(text).length > MAX_MESSAGES) {
     limit = Math.floor(limit / 2);
@@ -68,73 +54,83 @@ export function renderDigest(
   }
   // 最後一則留給 notices。
   const kept = splitMessage(text).slice(0, MAX_MESSAGES - 1);
-  return [kept.join('\n'), '⚠️ 內容太長，其餘沒有列出，不會補發', ...notices].join('\n\n');
+  return [kept.join('\n'), warning(view.texts.tooLong), ...notices].join('\n\n');
 }
 
-function renderBody(digests: RepoDigest[], pending: Pending, now: number, limit: number): string {
-  const blocks = [`<b>Issue 與 PR 彙整</b>　${formatTime(now)}`];
+function renderBody(
+  { texts, clock }: View,
+  digests: RepoDigest[],
+  pending: Pending,
+  now: number,
+  limit: number,
+): string {
+  const blocks = [`<b>${escapeHtml(texts.title)}</b>　${clock.format(now)}`];
   for (const { repo, url, lines, bots } of digests) {
     const hidden = lines.length - limit;
     blocks.push(
       [
         `<b>${link(url, shortName(repo))}</b>`,
-        ...lines.slice(0, limit).map(renderLine),
-        ...(hidden > 0 ? [`…另外 ${hidden} 項沒有列出，不會補發`] : []),
+        ...lines.slice(0, limit).map((line) => renderLine(texts, line)),
+        ...(hidden > 0 ? [escapeHtml(texts.hidden(hidden))] : []),
         ...bots.map(
-          ({ login, opened, open }) =>
-            `• ${escapeHtml(login)}：新開 ${opened} 個 PR，${open} 個未處理`,
+          ({ login, opened, open }) => `• ${escapeHtml(texts.botPulls(login, opened, open))}`,
         ),
       ].join('\n'),
     );
   }
   if (digests.length === 0) {
-    blocks.push('沒有新動態');
+    blocks.push(escapeHtml(texts.nothingNew));
   }
   if (pending.items.length + pending.bots.length > 0) {
-    blocks.push(renderPending(pending, now, Math.min(limit, MAX_PENDING_ITEMS)));
+    blocks.push(renderPending(texts, pending, now, Math.min(limit, MAX_PENDING_ITEMS)));
   }
   return blocks.join('\n\n');
 }
 
-function renderNotes(notes: Notes): string[] {
+function renderNotes(texts: Texts, notes: Notes): string[] {
   const blocks: string[] = [];
   if (notes.interrupted) {
-    blocks.push('⚠️ 先前的執行沒有完成，這次從同一個起點補發，並縮小查詢範圍');
+    blocks.push(warning(texts.interrupted));
   }
   if (notes.truncated) {
-    const note = notes.missed ? '，沒列出的不會補發' : '';
-    blocks.push(`⚠️ 項目或留言太多，或有資料取不到，這次的內容不完整${note}`);
+    blocks.push(warning(texts.incomplete(notes.missed)));
   }
   if (notes.tokenDaysLeft !== undefined) {
-    blocks.push(`⚠️ GitHub token 剩 ${notes.tokenDaysLeft} 天到期，請更換`);
+    blocks.push(warning(texts.tokenExpires(notes.tokenDaysLeft)));
   }
   return blocks;
 }
 
-export function renderFailure(reason: string): string {
-  return `⚠️ mailsack 執行失敗：${escapeHtml(reason)}`;
+export function renderFailure(texts: Texts, failure: StepError): string {
+  return warning(texts.failed(failure.describe(texts)));
 }
 
-function renderPending({ items, bots }: Pending, now: number, limit: number): string {
+function warning(text: string): string {
+  return `⚠️ ${escapeHtml(text)}`;
+}
+
+function renderPending(texts: Texts, { items, bots }: Pending, now: number, limit: number): string {
   const total = bots.reduce((sum, { count }) => sum + count, items.length);
   const older = items.length - limit;
   return [
-    `<b>未處理（${total}）</b>`,
-    ...items.slice(0, limit).map((item) => renderPendingItem(item, now)),
-    ...(older > 0 ? [`…另外 ${older} 個較早的沒有列出`] : []),
-    ...bots.map(renderPendingBot),
+    `<b>${escapeHtml(texts.pendingTitle(total))}</b>`,
+    ...items.slice(0, limit).map((item) => renderPendingItem(texts, item, now)),
+    ...(older > 0 ? [escapeHtml(texts.hiddenPending(older))] : []),
+    ...bots.map((bot) => renderPendingBot(texts, bot)),
   ].join('\n');
 }
 
-function renderPendingItem(item: OpenItem, now: number): string {
+function renderPendingItem(texts: Texts, item: OpenItem, now: number): string {
   const days = Math.floor((now - item.createdAt) / DAY);
-  const age = days > 0 ? `${days} 天` : '不到 1 天';
-  const where = `${shortName(item.repo)} ${KINDS[item.kind]}`;
-  return renderItem(item, `${where}，${item.author.login}，${age}`);
+  return renderItem(
+    item,
+    texts.pendingItem(shortName(item.repo), item.kind, item.author.login, days),
+  );
 }
 
-function renderPendingBot({ repo, url, login, kind, count }: PendingBot): string {
-  return `• ${link(url, shortName(repo))}：${escapeHtml(login)} ${count} 個 ${KINDS[kind]}`;
+function renderPendingBot(texts: Texts, { repo, url, login, kind, count }: PendingBot): string {
+  const detail = escapeHtml(texts.pendingBot(login, kind, count));
+  return `• ${link(url, shortName(repo))}${texts.colon}${detail}`;
 }
 
 /** 都是同一個帳號名下的 repo，省略帳號。 */
@@ -142,25 +138,19 @@ function shortName(repo: string): string {
   return repo.slice(repo.indexOf('/') + 1);
 }
 
-function renderLine({ item, counts, actors }: Line): string {
-  const actions = [...counts]
-    .map(([type, count]) => (type === 'comment' ? `${LABELS[type]} ${count} 則` : LABELS[type]))
-    .join('、');
+function renderLine(texts: Texts, { item, counts, actors }: Line): string {
+  const actions = [...counts].map(([type, count]) =>
+    type === 'comment' ? texts.comments(count) : texts.activities[type],
+  );
   // 帳號前不加 @：Telegram 會把 @name 連到同名的 Telegram 使用者。
-  const names = actors.slice(0, MAX_ACTORS).join('、');
-  const who = actors.length > MAX_ACTORS ? `${names} 等 ${actors.length} 人` : names;
-  return renderItem(item, `${KINDS[item.kind]} ${actions}（${who}）`);
+  const names = actors.slice(0, MAX_ACTORS);
+  return renderItem(item, texts.item(item.kind, actions, names, actors.length));
 }
 
 /** 標題一行，狀態縮排在下一行。 */
 function renderItem({ url, number, title }: Item | OpenItem, detail: string): string {
   // 標題放在連結裡，Telegram 才不會把標題中的網址另外變成連結。
   return `• ${link(url, `#${number} ${title}`)}\n${INDENT}${escapeHtml(detail)}`;
-}
-
-function formatTime(ms: number): string {
-  const parts = Object.fromEntries(TIME.formatToParts(ms).map(({ type, value }) => [type, value]));
-  return `${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
 function link(url: string, text: string): string {

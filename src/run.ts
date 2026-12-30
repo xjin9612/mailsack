@@ -1,8 +1,9 @@
-import { type Env, githubLogin, threadId } from './config';
+import { clock, type Env, failureTexts, githubLogin, texts, threadId } from './config';
 import { buildDigest, buildPending, type Window } from './digest';
 import { StepError } from './errors';
 import { FULL_LIMITS, GitHubClient, REDUCED_LIMITS } from './github';
-import { renderDigest, renderFailure } from './messages';
+import type { Reason } from './i18n';
+import { renderDigest, renderFailure, type View } from './messages';
 import { type Fetch, limitRequests, MAX_ATTEMPTS, type Sleep } from './retry';
 import { TelegramClient } from './telegram';
 
@@ -23,9 +24,6 @@ const MAX_REQUESTS = 50 - 6 - MAX_ATTEMPTS;
 
 const TOKEN_REMINDER_DAYS = 14;
 
-// 台灣沒有日光節約時間，固定是 UTC+8。
-const TAIPEI_OFFSET = 8 * 60 * MINUTE;
-
 export interface Deps {
   now: number;
   fetch: Fetch;
@@ -41,9 +39,13 @@ export async function run(env: Env, deps: Deps): Promise<void> {
     const failure =
       error instanceof StepError
         ? error
-        : new StepError('未預期的錯誤', error instanceof Error ? error.name : typeof error);
+        : new StepError(
+            'unexpected',
+            'verbatim',
+            error instanceof Error ? error.name : typeof error,
+          );
     console.error(`執行失敗：${failure.message}`);
-    await notifyFailure(env, deps, failure.message);
+    await notifyFailure(env, deps, failure);
     throw failure;
   }
 }
@@ -52,6 +54,7 @@ async function sendDigest(env: Env, { now, fetch, sleep }: Deps): Promise<void> 
   // 在檢查設定之前讀取：第一次執行因設定錯誤而失敗時，也要記下起點。
   const start = await readStart(env, now, sleep);
   const login = githubLogin(env);
+  const view: View = { texts: texts(env), clock: clock(env) };
   const telegram = new TelegramClient(
     env.TELEGRAM_BOT_TOKEN,
     env.TELEGRAM_CHAT_ID,
@@ -69,8 +72,8 @@ async function sendDigest(env: Env, { now, fetch, sleep }: Deps): Promise<void> 
   const limits = interrupted ? REDUCED_LIMITS : FULL_LIMITS;
   const github = new GitHubClient(env.GITHUB_TOKEN, fetch, sleep, limits);
   try {
-    await collectAndSend(github, telegram, login, window, now, interrupted);
-    await writeStart(env, window.end, '下次會重發這次的內容');
+    await collectAndSend(github, telegram, view, login, window, now, interrupted);
+    await writeStart(env, window.end, 'willResend');
   } catch (error) {
     // 補發失敗時保留，下一次才會繼續縮小查詢範圍。
     if (!interrupted) {
@@ -83,6 +86,7 @@ async function sendDigest(env: Env, { now, fetch, sleep }: Deps): Promise<void> 
 async function collectAndSend(
   github: GitHubClient,
   telegram: TelegramClient,
+  view: View,
   login: string,
   window: Window,
   now: number,
@@ -93,15 +97,15 @@ async function collectAndSend(
   const digests = buildDigest(updated.items, pulls.items, window, login);
   // 未處理的項目每天只列一次；早上那次失敗時起點不變，由當天的下一次列出。
   // 起點比上次執行的時間早 INDEX_DELAY，加回來才是執行的日期。
-  const first = taipeiDay(window.start + INDEX_DELAY) < taipeiDay(now);
+  const first = view.clock.date(window.start + INDEX_DELAY) < view.clock.date(now);
   const issues = first ? await github.openItems(login, 'issue') : { items: [], truncated: false };
   const pending = buildPending(first ? [...issues.items, ...pulls.items] : []);
   const waiting = pending.items.length + pending.bots.length > 0;
 
-  const weekly = first && isMonday(now);
+  const weekly = first && view.clock.isMonday(now);
   if (digests.length > 0 || updated.truncated || interrupted || waiting || weekly) {
     await telegram.send(
-      renderDigest(digests, pending, now, {
+      renderDigest(view, digests, pending, now, {
         interrupted,
         missed: updated.truncated,
         truncated: updated.truncated || pulls.truncated || issues.truncated,
@@ -114,7 +118,8 @@ async function collectAndSend(
   }
 }
 
-async function notifyFailure(env: Env, { fetch, sleep }: Deps, reason: string): Promise<void> {
+async function notifyFailure(env: Env, { fetch, sleep }: Deps, failure: StepError): Promise<void> {
+  const texts = failureTexts(env);
   try {
     await new TelegramClient(
       env.TELEGRAM_BOT_TOKEN,
@@ -122,7 +127,7 @@ async function notifyFailure(env: Env, { fetch, sleep }: Deps, reason: string): 
       threadId(env),
       fetch,
       sleep,
-    ).send(renderFailure(reason));
+    ).send(renderFailure(texts, failure));
   } catch {
     console.error('失敗通知也發送失敗');
   }
@@ -138,12 +143,12 @@ async function readStart(env: Env, now: number, sleep: Sleep): Promise<number> {
   try {
     value = await env.STATE.get(STATE_KEY);
   } catch {
-    throw new StepError('讀取 KV', '連線失敗');
+    throw new StepError('readState', 'connection');
   }
   if (value === null) {
     // 先寫入起點，這次失敗時下一次才會從同一個起點補發。
     const start = startBefore(now, 1);
-    await writeStart(env, start, '無法記下起點');
+    await writeStart(env, start, 'startNotSaved');
     // KV 的同一個 key 每秒只能寫一次，彙整結束時還要再寫。
     // https://developers.cloudflare.com/kv/platform/limits/
     await sleep(1000);
@@ -151,16 +156,16 @@ async function readStart(env: Env, now: number, sleep: Sleep): Promise<number> {
   }
   const start = Date.parse(value);
   if (Number.isNaN(start)) {
-    throw new StepError('讀取 KV', `${STATE_KEY} 不是有效的時間`);
+    throw new StepError('readState', 'invalidTime', STATE_KEY);
   }
   return start;
 }
 
-async function writeStart(env: Env, at: number, failure: string): Promise<void> {
+async function writeStart(env: Env, at: number, failure: Reason): Promise<void> {
   try {
     await env.STATE.put(STATE_KEY, new Date(at).toISOString());
   } catch {
-    throw new StepError('寫入 KV', failure);
+    throw new StepError('writeState', failure);
   }
 }
 
@@ -175,7 +180,7 @@ async function markRunning(env: Env, start: number): Promise<boolean> {
     await env.STATE.put(RUNNING_KEY, value);
     return previous === value;
   } catch {
-    throw new StepError('寫入 KV', '無法記下執行狀態');
+    throw new StepError('writeState', 'runningNotSaved');
   }
 }
 
@@ -185,16 +190,6 @@ async function clearRunning(env: Env): Promise<void> {
   } catch {
     console.error('無法清除執行狀態，下次會縮小查詢範圍');
   }
-}
-
-/** 台灣時間的日期，從 1970-01-01 起算的天數。 */
-function taipeiDay(at: number): number {
-  return Math.floor((at + TAIPEI_OFFSET) / DAY);
-}
-
-function isMonday(at: number): boolean {
-  // 1970-01-01 是星期四，所以第 4 天是星期一。
-  return taipeiDay(at) % 7 === 4;
 }
 
 function daysLeft(expiresAt: number | undefined, now: number): number | undefined {

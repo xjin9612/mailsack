@@ -12,7 +12,7 @@ export function limitRequests(fetch: Fetch, max: number): Fetch {
   let left = max;
   return async (url, init) => {
     if (left <= 0) {
-      throw new StepError('送出請求', '超過每次執行的上限');
+      throw new StepError('request', 'tooManyRequests');
     }
     left--;
     return fetch(url, init);

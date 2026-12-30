@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Clock } from '../src/clock';
 import type { Env } from '../src/config';
 import { StepError } from '../src/errors';
 import { parseExpiration } from '../src/github';
+import { TEXTS } from '../src/i18n';
 import { renderDigest } from '../src/messages';
 import { RUNNING_KEY, run, STATE_KEY } from '../src/run';
 import { MAX_MESSAGE_LENGTH, MAX_MESSAGES, splitMessage } from '../src/telegram';
@@ -351,13 +353,14 @@ describe('外人大量開 issue 或留言', () => {
   });
 
   it('截斷後連同註明不超過則數上限，與每行的長度無關', () => {
+    const view = { texts: TEXTS['zh-TW'], clock: new Clock('Asia/Taipei') };
     const notes = { interrupted: true, missed: true, truncated: true, tokenDaysLeft: 7 };
     for (let length = 1; length <= 100; length++) {
       const digests = Array.from({ length: 500 }, (_, i) => {
         const repo = `octo-owner/${String(i).padEnd(length, 'x')}`;
         return { repo, url: `https://github.com/${repo}`, lines: [], bots: [] };
       });
-      const text = renderDigest(digests, { items: [], bots: [] }, NOW, notes);
+      const text = renderDigest(view, digests, { items: [], bots: [] }, NOW, notes);
       expect(splitMessage(text).length).toBeLessThanOrEqual(MAX_MESSAGES);
     }
   });

@@ -7,7 +7,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
-  "vars": { "GITHUB_LOGIN": "xjin9612" },
+  "vars": { "GITHUB_LOGIN": "xjin9612", "LOCALE": "zh-TW", "TIME_ZONE": "Asia/Taipei" },
   "rules": [{ "type": "Data", "globs": ["**/*.ico"], "fallthrough": true }],
   "send_metrics": false
 }

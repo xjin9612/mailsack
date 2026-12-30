@@ -44,7 +44,7 @@ repo-b
 ## 開始前須知
 
 - **費用**：Cloudflare Workers 與 KV 的免費方案就夠用（[Workers 限制](https://developers.cloudflare.com/workers/platform/limits/)、[KV 限制](https://developers.cloudflare.com/kv/platform/limits/)）。
-- **語言與時區**：訊息是繁體中文，時間是台灣時間（UTC+8）。
+- **語言與時區**：訊息可選繁體中文或英文，時區可以設定；預設是繁體中文與台灣時間。log 只有繁體中文。
 - **發到私人的聊天室**：用和 bot 的私訊或私人群組，因為訊息會出現私有 repo 的 issue 與 PR 標題。
 - **沒有新動態就不發**：有兩個例外。當天第一次執行時還有未處理的項目，會發送；每週一的第一次執行一定會發，用來確認排程仍在運作。
 
@@ -54,8 +54,11 @@ repo-b
 
 1. fork 並 clone 這個 repo，執行 `npm ci`。
 2. 編輯 `wrangler.jsonc`：
-   - `GITHUB_LOGIN` 改成你的 GitHub 帳號，`dev/wrangler.jsonc` 也要改。
-   - 要改發送時間時調整 `crons`，時間是 UTC，預設 00:00 與 14:00（台灣時間 08:00 與 22:00）；多加一個小時就多發一次。
+   - `GITHUB_LOGIN` 改成你的 GitHub 帳號。
+   - `LOCALE` 是訊息的語言：`zh-TW` 繁體中文，`en` 英文。
+   - `TIME_ZONE` 是你的[時區名稱](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)，例如 `Asia/Taipei`。訊息裡的時間，以及一天與一週從何時開始，都依這個時區。
+   - `dev/wrangler.jsonc` 的這三項也要一起改。
+   - 要改發送時間時調整 `crons`，時間固定是 UTC，不受 `TIME_ZONE` 影響，預設 00:00 與 14:00（台灣時間 08:00 與 22:00）；多加一個小時就多發一次。有日光節約時間的地區，開始與結束時當地的發送時間會差一小時。
 3. 建立 [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)：
    - Repository access 選 **All repositories**。
    - Permissions 只加 **Issues** 與 **Pull requests**，都選 **Read-only**。
@@ -74,7 +77,7 @@ repo-b
 5. 在 Cloudflare 後台開啟一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)。這會建立帳號的 `workers.dev` 子網域，Cloudflare 要先有它才接受排程。mailsack 本身仍然沒有網址。
 6. 執行 `npm run deploy`。第一次部署會建立 KV namespace，之後的部署沿用同一個。
 
-第一次彙整涵蓋前 24 小時。想立刻看到內容但不發送時，執行 `npm run preview -- <你的帳號>`，它使用 [GitHub CLI](https://cli.github.com) 的登入身分。
+第一次彙整涵蓋前 24 小時。想立刻看到內容但不發送時，執行 `npm run preview -- <你的帳號>`，它使用 [GitHub CLI](https://cli.github.com) 的登入身分。前面加上 `LOCALE=en TIME_ZONE=America/New_York` 可以指定語言與時區。
 
 GitHub token 剩 14 天以內到期時，每則彙整都會附上提醒。
 

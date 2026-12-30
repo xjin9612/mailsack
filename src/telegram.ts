@@ -1,8 +1,6 @@
 import { StepError } from './errors';
 import { type Fetch, fetchWithRetry, type Sleep } from './retry';
 
-const STEP = '發送 Telegram';
-
 // Bot API sendMessage 的 text 上限。
 export const MAX_MESSAGE_LENGTH = 4096;
 
@@ -65,10 +63,10 @@ export class TelegramClient {
       retryAfter,
     );
     if (!response) {
-      throw new StepError(STEP, '連線失敗');
+      throw new StepError('telegram', 'connection');
     }
     if (!response.ok) {
-      throw new StepError(STEP, `HTTP ${response.status}`);
+      throw new StepError('telegram', 'verbatim', `HTTP ${response.status}`);
     }
   }
 }

@@ -10,7 +10,11 @@
   "triggers": { "crons": ["0 0,14 * * *"] },
   "vars": {
     // 要彙整的 GitHub 帳號；這個帳號自己的操作不通知。
-    "GITHUB_LOGIN": "xjin9612"
+    "GITHUB_LOGIN": "xjin9612",
+    // 訊息的語言：zh-TW 或 en。
+    "LOCALE": "zh-TW",
+    // 訊息的時間，以及「當天第一次」「每週一」的判斷依這個時區；IANA 名稱。不影響 crons，它固定是 UTC。
+    "TIME_ZONE": "Asia/Taipei"
   },
   "secrets": { "required": ["GITHUB_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"] },
   // 不寫 id：第一次 deploy 建立 namespace，之後沿用。寫了 id，別人 fork 後就不能直接部署。

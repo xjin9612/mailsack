@@ -14,23 +14,23 @@
 mailsack collects issue and pull request activity across all repositories you own and sends it to Telegram as one digest on the schedule you set. It runs on Cloudflare Workers.
 
 ```
-Issue 與 PR 彙整　12/23 08:00
+Issues and PRs　12/23 08:00
 
 repo-a
-• #15 支援自訂欄位
-　PR 新留言 2 則、review 核准（bob）
-• #18 匯出 CSV 時亂碼
-　issue 開啟（alice）
+• #15 Support custom fields
+　PR: 2 new comments, review approved (bob)
+• #18 Garbled text when exporting CSV
+　issue: opened (alice)
 
 repo-b
-• dependabot：新開 5 個 PR，2 個未處理
+• dependabot: 5 new PRs, 2 still open
 
-未處理（4）
-• #18 匯出 CSV 時亂碼
-　repo-a issue，alice，不到 1 天
-• #15 支援自訂欄位
-　repo-a PR，carol，5 天
-• repo-b：dependabot 2 個 PR
+Still open (4)
+• #18 Garbled text when exporting CSV
+　repo-a issue, alice, less than 1 day
+• #15 Support custom fields
+　repo-a PR, carol, 5 days
+• repo-b: dependabot 2 PRs
 ```
 
 - **All your repositories**: public and private, without a repository list to maintain.
@@ -44,7 +44,7 @@ repo-b
 ## Before you start
 
 - **Cost**: the free plans of Cloudflare Workers and KV are enough ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/)).
-- **Language and time zone**: messages are in Traditional Chinese and times are in Taiwan time (UTC+8).
+- **Language and time zone**: messages are in English or Traditional Chinese, in the time zone you set. The defaults are Traditional Chinese and Taiwan time. Logs are in Traditional Chinese only.
 - **Send it to a private chat**: use a direct chat with the bot or a private group, because titles of issues and pull requests in private repositories appear in the messages.
 - **No news, no message**, with two exceptions: the first run of a day is sent when something is still open, and the first run of each Monday is always sent so you know the schedule still works.
 
@@ -54,8 +54,11 @@ You need Node.js 26 or later, a Cloudflare account and a Telegram bot. Turn on t
 
 1. Fork and clone this repository, then run `npm ci`.
 2. Edit `wrangler.jsonc`:
-   - Set `GITHUB_LOGIN` to your GitHub account, also in `dev/wrangler.jsonc`.
-   - Adjust `crons` if you want other times. Times are in UTC, and the default is 00:00 and 14:00 (08:00 and 22:00 in Taiwan). Add an hour to the list for one more digest per day.
+   - Set `GITHUB_LOGIN` to your GitHub account.
+   - Set `LOCALE` to `en` for messages in English, or `zh-TW` for Traditional Chinese.
+   - Set `TIME_ZONE` to your [time zone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones), such as `America/New_York`. It decides the times in the messages and when a new day or week starts.
+   - Make the same three changes in `dev/wrangler.jsonc`.
+   - Adjust `crons` if you want other times. Times are in UTC whatever `TIME_ZONE` is, and the default is 00:00 and 14:00 (08:00 and 22:00 in Taiwan). Add an hour to the list for one more digest per day. Where daylight saving time applies, the local time shifts by an hour when it starts and ends.
 3. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new):
    - Repository access: **All repositories**.
    - Permissions: **Issues** and **Pull requests**, both **Read-only**.
@@ -74,7 +77,7 @@ You need Node.js 26 or later, a Cloudflare account and a Telegram bot. Turn on t
 5. Open [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) in the Cloudflare dashboard once. This creates the `workers.dev` subdomain of your account, which Cloudflare requires before it accepts a schedule. mailsack itself still gets no URL.
 6. Run `npm run deploy`. The first deployment creates the KV namespace; later ones reuse it.
 
-The first digest covers the previous 24 hours. To see a digest right away without sending it, run `npm run preview -- <your account>`. It uses the login of the [GitHub CLI](https://cli.github.com).
+The first digest covers the previous 24 hours. To see a digest right away without sending it, run `npm run preview -- <your account>`. It uses the login of the [GitHub CLI](https://cli.github.com). Put `LOCALE=en TIME_ZONE=America/New_York` in front to choose the language and time zone.
 
 When the GitHub token expires in 14 days or less, each digest includes a reminder.
 

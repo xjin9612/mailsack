@@ -115,7 +115,6 @@ interface SearchPage<T> {
 }
 
 const API_URL = 'https://api.github.com/graphql';
-const STEP = '查詢 GitHub';
 
 export interface QueryLimits {
   /** 每種搜尋一頁幾筆，GitHub 最多 100。 */
@@ -351,26 +350,29 @@ export class GitHubClient {
       async (r) => parseSeconds(r.headers.get('retry-after')),
     );
     if (!response) {
-      throw new StepError(STEP, '連線失敗');
+      throw new StepError('github', 'connection');
     }
     this.tokenExpiresAt = parseExpiration(
       response.headers.get('github-authentication-token-expiration'),
     );
     if (!response.ok) {
-      throw new StepError(STEP, `HTTP ${response.status}`);
+      throw new StepError('github', 'verbatim', `HTTP ${response.status}`);
     }
     let body: { data?: T | null; errors?: { type?: string }[] };
     try {
       body = await response.json();
     } catch {
-      throw new StepError(STEP, '回應不是 JSON');
+      throw new StepError('github', 'notJson');
     }
     // 部分 repo 查詢失敗時 GitHub 仍回應 200 並附上其餘資料；當成失敗，才不會漏掉那些 repo。
     if (body.errors?.length) {
-      throw new StepError(STEP, `GraphQL ${body.errors[0]?.type ?? '錯誤'}`);
+      const type = body.errors[0]?.type;
+      throw type
+        ? new StepError('github', 'verbatim', `GraphQL ${type}`)
+        : new StepError('github', 'graphqlError');
     }
     if (!body.data) {
-      throw new StepError(STEP, '回應沒有資料');
+      throw new StepError('github', 'noData');
     }
     return body.data;
   }
