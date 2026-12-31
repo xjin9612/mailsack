@@ -155,8 +155,8 @@ flowchart LR
 
 - `assets/icon.svg`：橘色的束口郵袋，正面是信封的封口線，沒有底色。
 - `assets/avatar.svg`：`icon.svg` 加上底色，給 Telegram bot 當頭像；四周留白，裁成圓形時不會切到。
-- `assets/bot-description.svg`：640×360，Telegram bot 的說明圖片，顯示在還沒開始對話的畫面。
-- `assets/social-preview.svg`：1280×640，GitHub 的社群分享圖。
-- `social-preview.svg` 與 `bot-description.svg` 的文字已轉成外框，修改文字要重新產生：標題是 Dela Gothic One，中文是 Noto Sans CJK TC Bold，英文是 Rubik ExtraBold。
+- `assets/bot-description.svg`：640×360，Telegram bot 的說明圖片，顯示在還沒開始對話的畫面。構圖與 `social-preview.svg` 相同，兩張一起改。
+- `assets/social-preview.svg`：1280×640，GitHub 的社群分享圖。英文標語在上，中文在下。
+- `social-preview.svg` 與 `bot-description.svg` 的文字已轉成外框，修改文字要重新產生：標題是 Dela Gothic One，中文是 Noto Sans CJK TC Bold，英文是 Rubik SemiBold。
 - `assets/favicon.ico`：`icon.svg` 的 16、32、48px 版本，給 `dev/` 的測試頁使用。
 - 改了 SVG 時重新輸出同名的 PNG 與 `favicon.ico`。社群分享圖要在 repo 的 Settings → General → Social preview 手動上傳，頭像要用 [@BotFather](https://t.me/BotFather) 的 `/setuserpic` 上傳，說明圖片在 `/mybots` → Edit Bot → Edit Description Picture 上傳。
