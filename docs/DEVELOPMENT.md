@@ -4,7 +4,7 @@
 
 ## 開發環境
 
-需要 Node.js 26 以上。相依套件依 `package-lock.json` 安裝：
+需要 Node.js 26 以上，CI 用的版本寫在 `.node-version`。相依套件依 `package-lock.json` 安裝：
 
 ```sh
 npm ci
